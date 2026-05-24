@@ -15,6 +15,11 @@ os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
 # 项目根目录
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# 数据库配置
+DATA_DIR = BASE_DIR / "data"
+DATA_DIR.mkdir(exist_ok=True)
+DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DATA_DIR}/sessions.db")
+
 # 上传目录
 UPLOAD_DIR = BASE_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
