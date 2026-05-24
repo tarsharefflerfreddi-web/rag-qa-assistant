@@ -1,0 +1,5 @@
+# RAG 知识库问答系统 - 前端依赖
+# 安装: pip install -r requirements.txt
+
+streamlit>=1.57.0
+requests>=2.34.0
