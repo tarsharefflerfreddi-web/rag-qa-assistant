@@ -38,6 +38,8 @@ def _get_vector_store(collection_name: str):
 def add_documents(collection_name: str, documents: list[Document]) -> int:
     vs = _get_vector_store(collection_name)
     vs.add_documents(documents)
+    from app.keyword_search import mark_dirty
+    mark_dirty(collection_name)
     return len(documents)
 
 
@@ -63,6 +65,8 @@ def delete_documents_by_filter(collection_name: str, metadata_filter: dict):
     try:
         vs = _get_vector_store(collection_name)
         vs._collection.delete(where=metadata_filter)
+        from app.keyword_search import mark_dirty
+        mark_dirty(collection_name)
     except Exception:
         pass
 
@@ -72,5 +76,27 @@ def delete_collection(collection_name: str):
     try:
         vs = _get_vector_store(collection_name)
         vs.delete_collection()
+        from app.keyword_search import mark_dirty
+        # 清除 BM25 缓存
+        from app.keyword_search import _bm25_indices, _bm25_corpus, _dirty
+        _bm25_indices.pop(collection_name, None)
+        _bm25_corpus.pop(collection_name, None)
+        _dirty.discard(collection_name)
     except Exception:
         pass
+
+
+def get_all_chunks(collection_name: str) -> list[tuple[str, float, str]]:
+    """获取 collection 中所有文档块，用于构建 BM25 索引。"""
+    try:
+        vs = _get_vector_store(collection_name)
+        data = vs._collection.get(include=["documents", "metadatas"])
+        results = []
+        if data["ids"]:
+            for i, doc_id in enumerate(data["ids"]):
+                content = data["documents"][i] if data["documents"] else ""
+                source = (data["metadatas"][i] or {}).get("source", "unknown") if data["metadatas"] else "unknown"
+                results.append((content, 0.0, source))
+        return results
+    except Exception:
+        return []

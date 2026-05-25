@@ -7,18 +7,24 @@ from langchain_core.runnables import RunnablePassthrough
 
 from app.config import LLM_API_KEY, LLM_API_BASE, LLM_MODEL, LLM_TEMPERATURE
 from app.models import SessionConfig
-from app.vector_store import similarity_search
+from app.keyword_search import hybrid_search
 
 RAG_PROMPT = ChatPromptTemplate.from_messages([
     (
         "system",
-        """你是一个专业的 RAG 知识库问答助手。请基于提供的参考文档内容回答用户问题。
+        """你是一个基于知识库的专业问答助手。请根据提供的参考文档内容回答用户问题。
 
-规则：
-1. 仅基于提供的参考文档内容回答，不要编造信息
-2. 如果参考文档内容不足以回答，请明确说明"文档中没有相关信息"
-3. 引用参考文档时，在句末加上 [1]、[2] 等编号标记
-4. 回答简洁、准确、有条理
+回答结构：
+- 先给出明确的结论，再展开简要依据
+- 引用参考文档时，在句末加上 [1]、[2] 等编号标记
+- 回答简洁、准确、有条理，用与用户相同的语言作答
+
+信息不足时的处理：
+- 不要编造事实——任何未在参考文档中出现的具体数据、流程、政策都不能臆造
+- 如果在参考文档中只找到部分相关信息，先给出已有结论，再说明"以下部分文档未覆盖：……"
+- 如果完全找不到相关信息，说明"知识库中暂无相关内容"，同时：
+  - 列出检索到的最接近信息，并明确标注「仅供参考，不完全匹配」
+  - 建议用户尝试的方向（如补充具体的文档、更换关键词、限定时间范围等）
 
 {chat_history}
 参考文档内容：
@@ -56,9 +62,9 @@ def query(
     if config is None:
         config = SessionConfig()
 
-    results = similarity_search(collection_name, question, k=config.top_k)
+    results = hybrid_search(collection_name, question, k=config.top_k)
     if not results:
-        return "知识库为空，请先上传文档。", []
+        return "知识库中暂无文档，请先在侧边栏上传至少一份文件（支持 PDF / TXT / MD）。", []
 
     context = format_context(results)
 
