@@ -1,10 +1,11 @@
 """RAG 知识库问答系统 - FastAPI 主入口（多会话版）"""
 
 import json
-from typing import Optional
+from typing import Optional, Iterator
 
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session as DBSession
 
 from app.db import init_db, get_db, MessageModel
@@ -22,9 +23,10 @@ from app.services.session_service import (
 )
 from app.services.document_service import (
     list_session_documents, upload_document_to_session, delete_document,
+    rebuild_session_index,
 )
 from app.vector_store import get_document_count as vs_document_count
-from app.retriever import query as rag_query
+from app.retriever import query as rag_query, query_stream as rag_query_stream
 
 app = FastAPI(
     title="RAG 知识库问答系统",
@@ -133,11 +135,21 @@ def api_delete_doc(session_id: str, doc_id: str, db: DBSession = Depends(get_db)
     return {"ok": True}
 
 
+@app.post("/sessions/{session_id}/reindex")
+def api_reindex(session_id: str, db: DBSession = Depends(get_db)):
+    try:
+        result = rebuild_session_index(db, session_id)
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"重建索引失败: {e}")
+
+
 # ── 问答 ──────────────────────────────────────────────
 
-@app.post("/sessions/{session_id}/query", response_model=QueryResponse)
+@app.post("/sessions/{session_id}/query")
 def api_query(session_id: str, req: QueryRequest, db: DBSession = Depends(get_db)):
-    # 如果知识库不为空才检查
     from app.services.session_service import get_session
     session = get_session(db, session_id)
     if not session:
@@ -151,6 +163,34 @@ def api_query(session_id: str, req: QueryRequest, db: DBSession = Depends(get_db
     raw_history = get_history(db, session_id, limit=config.context_window * 4)
     history = [{"role": m.role, "content": m.content} for m in raw_history]
 
+    add_message(db, session_id, "user", req.question)
+
+    # 流式模式
+    if req.stream:
+        def _stream() -> Iterator[str]:
+            full_answer = ""
+            sources = []
+            try:
+                for chunk in rag_query_stream(
+                    collection_name=session.collection_name,
+                    question=req.question,
+                    config=config,
+                    chat_history=history,
+                ):
+                    if isinstance(chunk, dict) and "sources" in chunk:
+                        sources = chunk["sources"]
+                    else:
+                        full_answer += chunk
+                        yield f"data: {json.dumps({'token': chunk})}\n\n"
+                # 保存消息
+                add_message(db, session_id, "assistant", full_answer, sources)
+                yield f"data: {json.dumps({'done': True, 'sources': sources})}\n\n"
+            except Exception as e:
+                yield f"data: {json.dumps({'error': str(e)})}\n\n"
+
+        return StreamingResponse(_stream(), media_type="text/event-stream")
+
+    # 非流式模式
     answer, sources = rag_query(
         collection_name=session.collection_name,
         question=req.question,
@@ -158,7 +198,6 @@ def api_query(session_id: str, req: QueryRequest, db: DBSession = Depends(get_db
         chat_history=history,
     )
 
-    add_message(db, session_id, "user", req.question)
     add_message(db, session_id, "assistant", answer, sources)
 
     from app.models import DocumentChunk

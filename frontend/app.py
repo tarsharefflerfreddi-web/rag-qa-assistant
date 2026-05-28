@@ -2,6 +2,7 @@
 
 import os
 import re
+import json
 import requests
 import streamlit as st
 
@@ -271,6 +272,13 @@ def inject_custom_css():
     a:hover { color: #1d4ed8 !important; }
 
     /* ============================================
+       Source Section — checkbox hack, hidden until badge click
+       ============================================ */
+    .source-toggle { display: none; }
+    .source-section { display: none; }
+    .source-toggle:checked ~ .source-section { display: block; }
+
+    /* ============================================
        Reduced Motion
        ============================================ */
     @media (prefers-reduced-motion: reduce) {
@@ -279,7 +287,8 @@ def inject_custom_css():
             transition-duration: 0.01ms !important;
         }
     }
-    </style>""", unsafe_allow_html=True)
+    </style>
+    """, unsafe_allow_html=True)
 
 
 # ── API 工具函数 ──────────────────────────────────────
@@ -302,6 +311,10 @@ def _score_label(score: float) -> str:
 
 
 def render_answer_with_citations(answer: str, sources: list[dict]):
+    msg_idx = st.session_state.get("_msg_counter", 0)
+    st.session_state["_msg_counter"] = msg_idx + 1
+    prefix = f"m{msg_idx}"
+
     pattern = r"\[(\d+)\]"
     parts = re.split(pattern, answer)
     html_parts: list[str] = []
@@ -311,56 +324,59 @@ def render_answer_with_citations(answer: str, sources: list[dict]):
             n = int(part)
             if 1 <= n <= len(sources) and n not in seen:
                 html_parts.append(
-                    f'<a href="#source-{n}" class="source-badge" '
-                    f'title="{sources[n-1]["source"]}">{n}</a>'
+                    f'<label for="src-{prefix}" class="source-badge" '
+                    f'title="{sources[n-1]["source"]}">{n}</label>'
                 )
                 seen.add(n)
             else:
                 html_parts.append(f"[{part}]")
         else:
             html_parts.append(part.replace("\n", "<br>"))
-    st.html(
+
+    # 把回答 + 来源区域拼成一段完整 HTML，保证 checkbox ~ source-section 是兄弟元素
+    block = (
         f'<div style="line-height:1.85;font-size:0.95rem;">'
         f'{"".join(html_parts)}</div>'
     )
 
-    if not sources:
-        return
-
-    st.markdown('<hr class="source-section-divider">', unsafe_allow_html=True)
-    st.markdown(
-        '<div class="source-section-heading">'
-        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" '
-        'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
-        'stroke-linejoin="round" style="vertical-align:middle;margin-right:6px;">'
-        '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>'
-        '<path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>'
-        '</svg>'
-        '参考来源</div>',
-        unsafe_allow_html=True,
-    )
-
-    for i, s in enumerate(sources, 1):
-        score = float(s.get("score", 0))
-        score_pct = f"{score:.0%}" if score <= 1 else f"{score:.1f}"
-        score_class = _score_label(score)
-        st.html(
-            f'<div id="source-{i}" class="source-card">'
-            f'<div class="source-card-header">'
-            f'<span class="source-card-badge">{i}</span>'
-            f'<span class="source-card-filename">'
-            f'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" '
+    if sources:
+        block += (
+            f'<input type="checkbox" id="src-{prefix}" class="source-toggle">'
+            f'<div class="source-section">'
+            f'<hr class="source-section-divider">'
+            f'<div class="source-section-heading">'
+            f'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" '
             f'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
-            f'stroke-linejoin="round" style="vertical-align:middle;margin-right:4px;">'
-            f'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>'
-            f'<polyline points="14 2 14 8 20 8"/></svg>'
-            f'{s["source"]}</span>'
-            f'<span class="source-card-score {score_class}">'
-            f'相关度 {score_pct}</span>'
-            f'</div>'
-            f'<div class="source-card-content">{s["content"]}</div>'
-            f'</div>'
+            f'stroke-linejoin="round" style="vertical-align:middle;margin-right:6px;">'
+            f'<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>'
+            f'<path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>'
+            f'</svg>'
+            f'参考来源</div>'
         )
+        for i, s in enumerate(sources, 1):
+            score = float(s.get("score", 0))
+            score_pct = f"{score:.0%}" if score <= 1 else f"{score:.1f}"
+            score_class = _score_label(score)
+            block += (
+                f'<div class="source-card">'
+                f'<div class="source-card-header">'
+                f'<span class="source-card-badge">{i}</span>'
+                f'<span class="source-card-filename">'
+                f'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" '
+                f'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+                f'stroke-linejoin="round" style="vertical-align:middle;margin-right:4px;">'
+                f'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>'
+                f'<polyline points="14 2 14 8 20 8"/></svg>'
+                f'{s["source"]}</span>'
+                f'<span class="source-card-score {score_class}">'
+                f'相关度 {score_pct}</span>'
+                f'</div>'
+                f'<div class="source-card-content">{s["content"]}</div>'
+                f'</div>'
+            )
+        block += '</div>'  # close source-section
+
+    st.html(block)
 
 
 # ── Session State 初始化 ──────────────────────────────
@@ -371,6 +387,7 @@ def init_state():
         "selected_session_id": None,
         "messages": [],
         "documents": [],
+        "_msg_counter": 0,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -514,6 +531,18 @@ def render_document_panel():
                         api(f"/sessions/{sid}/documents/{d['id']}",
                             method="DELETE")
                         st.rerun()
+            # 重建索引按钮
+            if docs and st.button("🔄 重建索引", key=f"reindex_{sid}",
+                                  use_container_width=True,
+                                  help="删除旧向量库后全量重新索引所有文档"):
+                with st.spinner("正在重建索引..."):
+                    resp = api(f"/sessions/{sid}/reindex", method="POST")
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        st.success(f"索引已重建 — {data['chunk_count']} 块")
+                        st.rerun()
+                    else:
+                        st.error(f"重建失败: {resp.text[:100]}")
     except Exception:
         pass
 
@@ -555,6 +584,11 @@ def render_settings():
             value=bool(config["use_history"]),
             help="让 LLM 记住之前的对话内容",
         )
+        new_stream = st.toggle(
+            "流式输出",
+            value=bool(config.get("stream", True)),
+            help="答案逐字输出（SSE），关闭后等待完整结果一次性返回",
+        )
 
         if st.button("保存设置", use_container_width=True):
             new_config = {
@@ -562,6 +596,7 @@ def render_settings():
                 "top_k": new_topk,
                 "context_window": new_ctx,
                 "use_history": new_use_hist,
+                "stream": new_stream,
             }
             api(f"/sessions/{sid}/config", method="PATCH", json=new_config)
             st.success("已保存")
@@ -599,32 +634,79 @@ def render_chat():
         with st.chat_message("user"):
             st.markdown(question)
 
+        # 读取流式配置
+        use_stream = False
+        try:
+            resp = api(f"/sessions/{sid}/config")
+            if resp.status_code == 200:
+                use_stream = resp.json().get("stream", True)
+        except Exception:
+            pass
+
         with st.chat_message("assistant"):
-            with st.spinner("思考中..."):
+            if use_stream:
+                # 流式模式
+                placeholder = st.empty()
+                full_answer = ""
+                sources = []
                 try:
-                    resp = api(
-                        f"/sessions/{sid}/query", method="POST",
-                        json={"question": question, "top_k": 4},
+                    resp = requests.post(
+                        f"{API_BASE}/sessions/{sid}/query",
+                        json={"question": question, "top_k": 4, "stream": True},
+                        stream=True, timeout=120,
                     )
                     if resp.status_code == 200:
-                        result = resp.json()
-                        sources = result.get("sources", [])
-                        render_answer_with_citations(result["answer"], sources)
-                        st.session_state.messages.append({
-                            "role": "assistant",
-                            "content": result["answer"],
-                            "sources": sources,
-                        })
+                        for line in resp.iter_lines():
+                            if line and line.startswith(b"data: "):
+                                data = json.loads(line[6:])
+                                if "token" in data:
+                                    full_answer += data["token"]
+                                    placeholder.markdown(full_answer + "▌")
+                                elif "done" in data:
+                                    sources = data.get("sources", [])
+                                    placeholder.empty()
+                                    render_answer_with_citations(full_answer, sources)
+                                elif "error" in data:
+                                    st.error(f"请求失败: {data['error']}")
                     else:
-                        try:
-                            detail = resp.json().get("detail", resp.text[:200])
-                        except Exception:
-                            detail = resp.text[:200] or f"HTTP {resp.status_code}"
-                        st.error(f"查询失败: {detail}")
+                        st.error(f"查询失败: {resp.text[:200]}")
                 except requests.exceptions.ConnectionError:
                     st.error("后端服务未连接")
                 except Exception as e:
                     st.error(f"请求失败: {e}")
+
+                st.session_state.messages.append({
+                    "role": "assistant",
+                    "content": full_answer,
+                    "sources": sources,
+                })
+            else:
+                # 非流式模式
+                with st.spinner("思考中..."):
+                    try:
+                        resp = api(
+                            f"/sessions/{sid}/query", method="POST",
+                            json={"question": question, "top_k": 4},
+                        )
+                        if resp.status_code == 200:
+                            result = resp.json()
+                            sources = result.get("sources", [])
+                            render_answer_with_citations(result["answer"], sources)
+                            st.session_state.messages.append({
+                                "role": "assistant",
+                                "content": result["answer"],
+                                "sources": sources,
+                            })
+                        else:
+                            try:
+                                detail = resp.json().get("detail", resp.text[:200])
+                            except Exception:
+                                detail = resp.text[:200] or f"HTTP {resp.status_code}"
+                            st.error(f"查询失败: {detail}")
+                    except requests.exceptions.ConnectionError:
+                        st.error("后端服务未连接")
+                    except Exception as e:
+                        st.error(f"请求失败: {e}")
 
 
 # ── 主入口 ────────────────────────────────────────────

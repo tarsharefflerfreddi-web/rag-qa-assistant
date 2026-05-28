@@ -23,6 +23,7 @@ class SourceRef(BaseModel):
 class QueryRequest(BaseModel):
     question: str = Field(..., min_length=1)
     top_k: Optional[int] = Field(default=4, ge=1, le=20)
+    stream: bool = Field(default=False)
 
 
 class QueryResponse(BaseModel):
@@ -41,6 +42,7 @@ class SessionConfig(BaseModel):
     top_k: int = Field(default=4, ge=1, le=20)
     context_window: int = Field(default=3, ge=0, le=10)
     use_history: bool = Field(default=True)
+    stream: bool = Field(default=True)
 
 
 class SessionStatus(BaseModel):

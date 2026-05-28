@@ -98,3 +98,55 @@ def query(
         for content, score, source in results
     ]
     return answer, sources
+
+
+def query_stream(
+    collection_name: str,
+    question: str,
+    config: SessionConfig | None = None,
+    chat_history: list[dict] | None = None,
+):
+    """流式版本：逐 token yield，最后 yield 一个包含 sources 的 dict。"""
+    if config is None:
+        config = SessionConfig()
+
+    results = hybrid_search(collection_name, question, k=config.top_k)
+    if not results:
+        yield "知识库中暂无文档，请先在侧边栏上传至少一份文件（支持 PDF / TXT / MD）。"
+        yield {"sources": []}
+        return
+
+    context = format_context(results)
+
+    history_text = ""
+    if config.use_history and chat_history:
+        recent = chat_history[-config.context_window * 2:]
+        history_text = format_chat_history(recent)
+
+    llm = ChatOpenAI(
+        model=LLM_MODEL,
+        temperature=config.temperature,
+        api_key=LLM_API_KEY,
+        base_url=LLM_API_BASE,
+    )
+
+    chain = (
+        {"context": RunnablePassthrough(), "question": RunnablePassthrough(), "chat_history": RunnablePassthrough()}
+        | RAG_PROMPT
+        | llm
+        | StrOutputParser()
+    )
+
+    sources = [
+        {"content": content[:200], "score": round(score, 3), "source": source}
+        for content, score, source in results
+    ]
+
+    for chunk in chain.stream({
+        "context": context,
+        "question": question,
+        "chat_history": history_text,
+    }):
+        yield chunk
+
+    yield {"sources": sources}

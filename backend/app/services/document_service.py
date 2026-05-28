@@ -9,9 +9,10 @@ from fastapi import UploadFile, HTTPException
 
 from app.db import DocumentModel
 from app.config import UPLOAD_DIR, SUPPORTED_EXTENSIONS
-from app.vector_store import add_documents, delete_documents_by_filter, get_document_count
+from app.vector_store import add_documents, delete_documents_by_filter, get_document_count, delete_collection
 from app.document_loader import load_document, is_supported_file
 from app.text_splitter import split_documents
+from app.keyword_search import force_rebuild
 from .session_service import update_session_chunk_count, get_session
 
 
@@ -105,3 +106,46 @@ def delete_document(db: DBSession, session_id: str, doc_id: str) -> bool:
 
     update_session_chunk_count(db, session_id)
     return True
+
+
+def rebuild_session_index(db: DBSession, session_id: str) -> dict:
+    """全量重建会话索引：删除旧 Collection → 遍历文档重新加载/切分/向量化 → 强制重建 BM25。"""
+    session = get_session(db, session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="会话不存在")
+
+    docs = list_session_documents(db, session_id)
+    if not docs:
+        raise HTTPException(status_code=400, detail="会话下无文档，无需重建")
+
+    # 1. 删除旧 Collection
+    delete_collection(session.collection_name)
+
+    total_chunks = 0
+    for doc in docs:
+        file_path = Path(doc.stored_path)
+        if not file_path.exists():
+            continue
+
+        # 2. 重新处理每个文档
+        documents = load_document(file_path)
+        if not documents:
+            continue
+
+        chunks = split_documents(documents)
+        for chunk in chunks:
+            chunk.metadata["session_id"] = session_id
+            chunk.metadata["document_id"] = file_path.name
+
+        chunk_count = add_documents(session.collection_name, chunks)
+        doc.chunk_count = chunk_count
+        total_chunks += chunk_count
+
+    # 3. 强制重建 BM25
+    force_rebuild(session.collection_name)
+
+    # 4. 更新会话统计
+    session.chunk_count = total_chunks
+    db.commit()
+
+    return {"ok": True, "chunk_count": total_chunks, "document_count": len(docs)}

@@ -48,6 +48,12 @@ def mark_dirty(collection_name: str):
     _dirty.add(collection_name)
 
 
+def force_rebuild(collection_name: str):
+    """强制立即重建 BM25 索引（全量重索引时调用）。"""
+    _dirty.add(collection_name)
+    _build_bm25(collection_name)
+
+
 def _ensure_index(collection_name: str):
     """确保 BM25 索引存在且未过期。"""
     if collection_name in _dirty or collection_name not in _bm25_indices:
