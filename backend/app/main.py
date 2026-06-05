@@ -1,5 +1,13 @@
 """RAG 知识库问答系统 - FastAPI 主入口（多会话版）"""
 
+# pysqlite3-binary 替换系统 sqlite3（服务端 SQLite < 3.35 兼容）
+try:
+    __import__('pysqlite3')
+    import sys
+    sys.modules['sqlite3'] = sys.modules.pop('pysqlite3')
+except ImportError:
+    pass
+
 import json
 from typing import Optional, Iterator
 
