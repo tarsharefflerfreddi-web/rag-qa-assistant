@@ -58,21 +58,23 @@ cp .env.example .env
 ### 3. 启动服务
 
 ```bash
-终端 1 — 先启动后端：
-
-
-cd d:\rag-qa-assistant\backend
+cd backend
+python -m venv venv
 .\venv\Scripts\activate
+pip install -r requirements.txt
 uvicorn app.main:app --host 0.0.0.0 --port 8000
-看到 Uvicorn running on http://0.0.0.0:8000 就说明后端就绪了。
+```
 
-终端 2 — 再启动前端：
+看到 `Uvicorn running on http://0.0.0.0:8000` 就说明后端就绪了。
 
+另开一个终端启动前端：
 
-cd d:\rag-qa-assistant
+```bash
+cd rag-qa-assistant
 .\backend\venv\Scripts\activate
+pip install -r frontend/requirements.txt
 streamlit run frontend/app.py
-注意两个终端都要用项目自带的 venv（backend\venv），不要用 PyCharm 的全局 venv。
+```
 
 ### 4. 使用
 
